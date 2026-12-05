@@ -37,7 +37,15 @@ npm run build
 
 Após ativar, o servidor inicia automaticamente em `http://localhost:27123`.
 
-**Claude Desktop** (`claude_desktop_config.json`) — use o transporte via `mcp-remote`:
+**Conexão automática (sem copiar JSON)** — em **Configurações → MCP ANA → Conectar ao Claude**:
+
+- **Conectar automaticamente**: grava a entrada `obsidian-mcp-ana` no `claude_desktop_config.json` (faz merge, backup `.bak` e preserva os outros servidores). Reinicie o Claude Desktop depois.
+- **Conectar ao abrir o Obsidian** (ligado por padrão): mantém a entrada em dia ao iniciar o plugin ou ao mudar porta/token.
+- **Conectar ao Claude Code**: roda `claude mcp add-json ... --scope user`; se o `claude` não estiver no PATH, copia o comando.
+- Comando de paleta: *Conectar ao Claude Desktop*.
+
+Requer Node/npx (usa `mcp-remote`). Manualmente, o equivalente é:
+
 ```json
 {
   "mcpServers": {

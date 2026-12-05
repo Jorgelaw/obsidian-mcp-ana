@@ -2,6 +2,7 @@ import { Plugin, Notice, TFile, TFolder, normalizePath } from "obsidian";
 import { McpServer } from "../server/McpServer";
 import { McpClientManager } from "../client/McpClientManager";
 import { MpcBridgeSettingTab } from "../settings/SettingTab";
+import { connectDesktop, desktopStatus } from "../settings/ClaudeConfig";
 
 export interface ExternalServer {
   id: string;
@@ -16,6 +17,7 @@ export interface McpBridgeSettings {
   serverPort: number;
   serverEnabled: boolean;
   serverAuthToken: string;
+  autoConnectClaudeDesktop: boolean;
   allowedOrigins: string;
   externalServers: ExternalServer[];
   injectResultsToVault: boolean;
@@ -27,6 +29,7 @@ const DEFAULT_SETTINGS: McpBridgeSettings = {
   serverPort: 27123,
   serverEnabled: true,
   serverAuthToken: "",
+  autoConnectClaudeDesktop: true,
   allowedOrigins: "http://localhost:*,app://obsidian.md",
   externalServers: [],
   injectResultsToVault: true,
@@ -49,6 +52,9 @@ export default class McpBridgePlugin extends Plugin {
     if (this.settings.serverEnabled) {
       await this.mcpServer.start();
     }
+
+    // Mantém o Claude Desktop apontando para este servidor (opt-in)
+    this.syncClaudeDesktop(false);
 
     // Connect to external MCP servers
     await this.clientManager.connectAll();
@@ -91,7 +97,32 @@ export default class McpBridgePlugin extends Plugin {
       },
     });
 
+    this.addCommand({
+      id: "mcp-bridge-connect-claude-desktop",
+      name: "Conectar ao Claude Desktop (grava a configuração)",
+      callback: () => this.syncClaudeDesktop(true, true),
+    });
+
     this.log("MCP ANA carregado.");
+  }
+
+  /**
+   * Grava/atualiza a entrada do plugin no claude_desktop_config.json.
+   * force=false: só age se "conectar automaticamente" estiver ligado e a
+   * configuração estiver ausente/desatualizada.
+   */
+  syncClaudeDesktop(notifyAlways: boolean, force = false) {
+    if (!force && !this.settings.autoConnectClaudeDesktop) return;
+    const { serverPort: port, serverAuthToken: token } = this.settings;
+    try {
+      if (!force && desktopStatus(port, token).state === "connected") return;
+      const res = connectDesktop(port, token);
+      if (res.changed || notifyAlways || !res.ok) {
+        new Notice(`MCP ANA: ${res.message}`, res.ok ? 6000 : 10000);
+      }
+    } catch (e) {
+      new Notice(`MCP ANA: falha ao configurar o Claude Desktop — ${(e as Error).message}`, 10000);
+    }
   }
 
   async onunload() {

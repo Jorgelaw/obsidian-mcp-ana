@@ -17,6 +17,14 @@ import {
   ButtonComponent,
 } from "obsidian";
 import McpBridgePlugin, { ExternalServer } from "../src/main";
+import {
+  ClaudeStatus,
+  claudeCodeCommand,
+  connectClaudeCode,
+  connectDesktop,
+  desktopEntry,
+  desktopStatus,
+} from "./ClaudeConfig";
 
 export class MpcBridgeSettingTab extends PluginSettingTab {
   plugin: McpBridgePlugin;
@@ -24,6 +32,28 @@ export class MpcBridgeSettingTab extends PluginSettingTab {
   constructor(app: App, plugin: McpBridgePlugin) {
     super(app, plugin);
     this.plugin = plugin;
+  }
+
+  private syncTimer: number | null = null;
+
+  /** Reaplica a configuração do Claude Desktop depois que a digitação para. */
+  private scheduleSync() {
+    if (!this.plugin.settings.autoConnectClaudeDesktop) return;
+    if (this.syncTimer !== null) window.clearTimeout(this.syncTimer);
+    this.syncTimer = window.setTimeout(() => {
+      this.syncTimer = null;
+      this.plugin.syncClaudeDesktop(false);
+    }, 1000);
+  }
+
+  private statusText(s: ClaudeStatus): string {
+    switch (s.state) {
+      case "connected": return `✅ Conectado (${s.path})`;
+      case "outdated": return `⚠️ Configurado, mas com porta/token diferente. Clique em Conectar para atualizar.`;
+      case "missing": return `➖ Ainda não configurado.`;
+      case "no-file": return `➖ Arquivo de configuração ainda não existe (será criado).`;
+      case "invalid": return `❌ JSON inválido em ${s.path}: ${s.error}`;
+    }
   }
 
   display(): void {
@@ -64,6 +94,7 @@ export class MpcBridgeSettingTab extends PluginSettingTab {
             if (port > 1024 && port < 65535) {
               this.plugin.settings.serverPort = port;
               await this.plugin.saveSettings();
+              this.scheduleSync();
             }
           })
       );
@@ -78,6 +109,7 @@ export class MpcBridgeSettingTab extends PluginSettingTab {
           .onChange(async v => {
             this.plugin.settings.serverAuthToken = v;
             await this.plugin.saveSettings();
+            this.scheduleSync();
           })
       );
 
@@ -100,38 +132,67 @@ export class MpcBridgeSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName("Configuração para Claude Desktop")
-      .setDesc("Clique para copiar a configuração MCP para usar no Claude Desktop.")
+    // ── Conexão com o Claude ──────────────────────────────────────────────────
+    containerEl.createEl("h2", { text: "🔗 Conectar ao Claude" });
+
+    const statusSetting = new Setting(containerEl).setName("Claude Desktop");
+    const refreshStatus = () => {
+      const st = desktopStatus(this.plugin.settings.serverPort, this.plugin.settings.serverAuthToken);
+      statusSetting.setDesc(this.statusText(st) + "  (requer Node/npx instalado)");
+    };
+    refreshStatus();
+    statusSetting
       .addButton(btn =>
-        btn.setButtonText("Copiar JSON").onClick(async () => {
-          const port = this.plugin.settings.serverPort;
-          const token = this.plugin.settings.serverAuthToken;
-          const config = {
-            mcpServers: {
-              obsidian: {
-                command: "node",
-                args: ["-e", `
-                  const http = require('http');
-                  const EventSource = require('eventsource');
-                  // SSE proxy for Claude Desktop
-                `],
-                env: {
-                  MCP_SSE_URL: `http://localhost:${port}/sse${token ? `?token=${token}` : ""}`,
-                },
-              },
-            },
-          };
-          // Simpler config for HTTP transport (newer Claude Desktop versions)
-          const simpleConfig = {
-            mcpServers: {
-              "obsidian-vault": {
-                url: `http://localhost:${port}/sse${token ? `?token=${token}` : ""}`,
-              },
-            },
-          };
-          await navigator.clipboard.writeText(JSON.stringify(simpleConfig, null, 2));
-          new Notice("✅ Configuração copiada! Cole em claude_desktop_config.json", 4000);
+        btn
+          .setButtonText("Conectar automaticamente")
+          .setCta()
+          .onClick(() => {
+            const { serverPort, serverAuthToken } = this.plugin.settings;
+            const res = connectDesktop(serverPort, serverAuthToken);
+            new Notice(res.ok ? `✅ ${res.message}` : `❌ ${res.message}`, res.ok ? 6000 : 10000);
+            refreshStatus();
+          })
+      )
+      .addExtraButton(btn =>
+        btn
+          .setIcon("copy")
+          .setTooltip("Copiar JSON (modo manual)")
+          .onClick(async () => {
+            const { serverPort, serverAuthToken } = this.plugin.settings;
+            const cfg = { mcpServers: { "obsidian-mcp-ana": desktopEntry(serverPort, serverAuthToken) } };
+            await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
+            new Notice("JSON copiado.", 3000);
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Conectar ao abrir o Obsidian")
+      .setDesc("Mantém o Claude Desktop apontando para este servidor: ao iniciar o plugin, ou ao mudar porta/token, grava a entrada se estiver ausente ou desatualizada.")
+      .addToggle(toggle =>
+        toggle
+          .setValue(this.plugin.settings.autoConnectClaudeDesktop)
+          .onChange(async v => {
+            this.plugin.settings.autoConnectClaudeDesktop = v;
+            await this.plugin.saveSettings();
+            if (v) {
+              this.plugin.syncClaudeDesktop(true);
+              refreshStatus();
+            }
+          })
+      );
+
+    new Setting(containerEl)
+      .setName("Claude Code")
+      .setDesc("Registra o servidor no Claude Code (escopo user) com `claude mcp add-json`.")
+      .addButton(btn =>
+        btn.setButtonText("Conectar ao Claude Code").onClick(async () => {
+          const { serverPort, serverAuthToken } = this.plugin.settings;
+          const res = await connectClaudeCode(serverPort, serverAuthToken);
+          if (!res.ok) {
+            await navigator.clipboard.writeText(claudeCodeCommand(serverPort, serverAuthToken));
+          }
+          new Notice(res.ok ? `✅ ${res.message}` : `❌ ${res.message}
+Comando copiado para a área de transferência.`, 10000);
         })
       );
 
