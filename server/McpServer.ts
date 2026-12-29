@@ -41,6 +41,15 @@ interface McpMessage {
   error?: { code: number; message: string; data?: unknown };
 }
 
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+
+export function isLocalRequest(host: string | undefined, origin: string | undefined): boolean {
+  if (!host || !LOCAL_HOST.test(host)) return false;
+  if (origin === undefined || origin === "app://obsidian.md") return true;
+  const m = /^https?:\/\/(.+)$/i.exec(origin);
+  return !!m && LOCAL_HOST.test(m[1]);
+}
+
 export class McpServer {
   private plugin: McpBridgePlugin;
   private app: App;
@@ -66,8 +75,18 @@ export class McpServer {
     const http = require("http") as typeof import("http");
 
     this.server = http.createServer((req, res) => {
+      // Sem token, só atende programas locais (sem Origin), o próprio Obsidian e
+      // páginas de localhost. Barra sites abertos no navegador e DNS rebinding.
+      const origin = req.headers.origin;
+      if (!token && !isLocalRequest(req.headers.host, origin)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Forbidden" }));
+        return;
+      }
+
       // CORS
-      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Access-Control-Allow-Origin", origin ?? "*");
+      res.setHeader("Vary", "Origin");
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
 

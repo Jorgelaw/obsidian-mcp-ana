@@ -149,6 +149,7 @@ Claude Code / Claude Desktop
 
 - O servidor escuta apenas em `127.0.0.1` (loopback) — não exposto à rede
 - Token Bearer opcional para autenticação
+- Sem token, pedidos vindos de sites (outra origem ou outro Host) são recusados
 - Para uso remoto, configure um túnel seguro (ex: Cloudflare Tunnel)
 
 ---
