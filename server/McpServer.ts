@@ -242,7 +242,7 @@ export class McpServer {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "obsidian-mcp-ana", version: "1.0.0" },
+            serverInfo: { name: "obsidian-mcp-ana", version: "1.0.1" },
           },
         };
 
@@ -659,7 +659,7 @@ export class McpServer {
   private async toolGetServerInfo(_args: Record<string, unknown>): Promise<object> {
     return {
       server: "obsidian-mcp-ana",
-      version: "1.0.0",
+      version: "1.0.1",
       vault: this.app.vault.getName(),
       running: this.running,
       port: this.plugin.settings.serverPort,
