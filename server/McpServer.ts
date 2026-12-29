@@ -242,7 +242,7 @@ export class McpServer {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "obsidian-mcp-ana", version: "1.0.1" },
+            serverInfo: { name: "obsidian-mcp-ana", version: "1.0.2" },
           },
         };
 
@@ -477,7 +477,7 @@ export class McpServer {
       },
       {
         name: "search_vault_smart",
-        description: "Busca semântica via Smart Connections (precisa do plugin instalado e indexado).",
+        description: "Busca semântica (requer o plugin Smart Connections). Retorna path (use-o para ler a nota), section, snippet e score.",
         inputSchema: { type: "object", properties: { query: { type: "string", description: "Consulta em linguagem natural." }, limit: { type: "number", description: "Máximo. Padrão: 10." } }, required: ["query"] },
       },
       {
@@ -659,7 +659,7 @@ export class McpServer {
   private async toolGetServerInfo(_args: Record<string, unknown>): Promise<object> {
     return {
       server: "obsidian-mcp-ana",
-      version: "1.0.1",
+      version: "1.0.2",
       vault: this.app.vault.getName(),
       running: this.running,
       port: this.plugin.settings.serverPort,
@@ -838,11 +838,39 @@ export class McpServer {
       throw new Error("API do Smart Connections não reconhecida nesta versão.");
     }
 
-    const mapped = (results || []).slice(0, limit).map((r: any) => ({
-      path: r?.path ?? r?.item?.path ?? r?.key ?? String(r),
-      score: r?.score ?? r?.sim ?? r?.similarity,
-    }));
+    const mapped = await Promise.all((results || []).slice(0, limit).map((r: any) => this.smartResult(r)));
     return { query, total: mapped.length, results: mapped };
+  }
+
+  /** A chave do Smart Connections vem como "nota.md#Título#{1}": separa caminho, seção e trecho. */
+  private async smartResult(r: any): Promise<object> {
+    const key = String(r?.item?.key ?? r?.key ?? r?.item?.path ?? r?.path ?? r);
+    const m = /^(.*?\.(?:md|canvas))(#.*)?$/i.exec(key);
+    const path = m ? m[1] : key;
+    const section = (m?.[2] ?? "")
+      .split("#")
+      .filter((p) => p && !/^\{\d+\}$/.test(p))
+      .join(" > ");
+
+    let text = "";
+    try {
+      // o próprio item sabe ler o seu bloco; se não souber, usa o começo da nota
+      if (typeof r?.item?.read === "function") text = String((await r.item.read()) ?? "");
+      if (!text.trim()) {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) text = await this.app.vault.cachedRead(file);
+      }
+    } catch {
+      /* nota removida depois da indexação: devolve sem trecho */
+    }
+    text = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").replace(/\s+/g, " ").trim();
+
+    return {
+      path,
+      section,
+      snippet: text.length > 500 ? `${text.slice(0, 500)}…` : text,
+      score: r?.score ?? r?.sim ?? r?.similarity,
+    };
   }
 
   private async toolExecuteTemplate(args: Record<string, unknown>): Promise<object> {
